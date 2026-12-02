@@ -574,3 +574,45 @@ def test_removed_group_also_removes_known_language_overrides(bot):
     removed = [p for m,p in bot.calls if m == 'deleteMyCommands' and str(p['scope'].get('chat_id')) == str(OTHER)]
     assert {p['language_code'] for p in removed} == {'', 'zh', 'en'}
     assert all(p['scope']['type'] == 'chat' for p in removed)
+
+
+def test_command_menu_hides_disabled_game_plugins(bot):
+    class FakePlugins:
+        def __init__(self, active):
+            self.active = set(active)
+
+        def enabled(self, plugin_id):
+            return plugin_id in self.active
+
+    plugins = FakePlugins(set())
+    bot._plugins = plugins
+    bot.calls.clear()
+    run(bot._install_commands())
+    writes = [p for m, p in bot.calls if m == 'setMyCommands']
+    assert writes
+    game_cmds = {'games', 'blackwhite', 'niuniu', 'pk', 'pkrank', 'pkme'}
+    for payload in writes:
+        names = {c['command'] for c in payload['commands']}
+        assert not (names & game_cmds), payload
+        assert {'start', 'me', 'help'} <= names
+
+    # Enabling only PK exposes /games (without /猜大小 text) and PK commands in group.
+    plugins.active = {'pk'}
+    bot.calls.clear()
+    run(bot._install_commands())
+    group_writes = [p for m, p in bot.calls if m == 'setMyCommands' and p.get('scope') == {'type': 'chat', 'chat_id': GROUP}]
+    assert group_writes
+    group_cmds = {c['command']: c['description'] for c in group_writes[0]['commands']}
+    assert {'games', 'pk', 'pkrank', 'pkme'} <= set(group_cmds)
+    assert '猜大小' not in group_cmds['games']
+    assert not ({'blackwhite', 'niuniu'} & set(group_cmds))
+
+    # Turning all games off again refreshes both group and member scopes on next sync.
+    plugins.active.clear()
+    bot.calls.clear()
+    run(bot._sync_chat_commands(GROUP, ALICE, 'zh', group=True))
+    synced = [p for m, p in bot.calls if m == 'setMyCommands']
+    assert synced
+    for payload in synced:
+        assert not ({c['command'] for c in payload['commands']} & game_cmds)
+
