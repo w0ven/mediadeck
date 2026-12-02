@@ -3675,6 +3675,8 @@ async def plugin_save(plugin_id: str, payload: dict[str, Any] = Body(default={})
     app.state.members.audit(
         user, "plugin.save", plugin_id,
         f"enabled={card['enabled']}")
+    if getattr(app.state, "telegram", None) is not None:
+        app.state.telegram.invalidate_commands()
     return card
 
 

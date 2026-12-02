@@ -584,4 +584,28 @@ def test_miniapp_assets_reject_markdown_docs_while_serving_runtime_assets(client
         assert len(res.content) > 0
 
 
+def test_miniapp_hides_games_feature_and_invalidates_bot_commands_on_toggle(client):
+    html = client.get('/app').text
+    assert 'data-tab="games" hidden' in html
+
+    # Default game_center plugin is disabled.
+    me = client.get('/api/app/me', headers=headers()).json()
+    assert me['features']['games'] is False
+
+    app.state.telegram._commands_installed = True
+    app.state.telegram._chat_commands['1'] = (False, '', frozenset())
+    assert client.post('/api/plugins/game_center', json={'enabled': True}).status_code == 200
+    assert app.state.telegram._commands_installed is False
+    assert app.state.telegram._chat_commands == {}
+    me_on = client.get('/api/app/me', headers=headers()).json()
+    assert me_on['features']['games'] is True
+
+    app.state.telegram._commands_installed = True
+    assert client.post('/api/plugins/game_center', json={'enabled': False}).status_code == 200
+    assert app.state.telegram._commands_installed is False
+    me_off = client.get('/api/app/me', headers=headers()).json()
+    assert me_off['features']['games'] is False
+
+
+
 

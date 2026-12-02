@@ -388,6 +388,7 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         self._active_bot_id = self._token().split(":", 1)[0]
         self._bot_username = ""
         self._commands_installed = False
+        self._commands_game_state: frozenset[str] | None = None
         # One client, reused. Opening TLS to api.telegram.org from this host
         # costs a few hundred milliseconds on a good day and a few seconds on a
         # bad one; a tap that answers the callback and then edits the message
@@ -648,9 +649,17 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         return {"ok": True, "username": self._bot_username,
                 "name": me.get("first_name", ""), "id": me.get("id")}
 
+    _GAME_COMMAND_PLUGINS = ("dice", "blackwhite", "niuniu", "pk", "game_center")
+
     @staticmethod
-    def _command_list(admin: bool = False, *, group: bool = False
+    def _command_list(admin: bool = False, *, group: bool = False,
+                      game_plugins: set[str] | frozenset[str] | None = None
                       ) -> list[dict[str, str]]:
+        enabled_games = (
+            set(TelegramBot._GAME_COMMAND_PLUGINS)
+            if game_plugins is None
+            else set(game_plugins)
+        )
         commands = [
             {"command": "start", "description": "打开私聊" if group else "打开菜单"},
             {"command": "me", "description": "我的简卡" if group else "我的账号"},
@@ -671,15 +680,24 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         ]
         if group:
             commands.append({"command": "redpacket", "description": "积分红包·模式/金额/份数"})
-        commands.append({"command": "games", "description": "一起玩 · 坐庄请发 /猜大小 庄本"})
+        if enabled_games:
+            games_desc = (
+                "一起玩 · 坐庄请发 /猜大小 庄本"
+                if "dice" in enabled_games
+                else "一起玩 · 查看已开放玩法"
+            )
+            commands.append({"command": "games", "description": games_desc})
         if group:
-            commands += [
-                {"command": "blackwhite", "description": "黑白板·五人同注"},
-                {"command": "niuniu", "description": "牛牛·五张定胜负"},
-                {"command": "pk", "description": "骰子PK·回复对方 /pk 积分"},
-                {"command": "pkrank", "description": "PK榜·连胜与胜场"},
-                {"command": "pkme", "description": "我的PK战绩"},
-            ]
+            if "blackwhite" in enabled_games:
+                commands.append({"command": "blackwhite", "description": "黑白板·五人同注"})
+            if "niuniu" in enabled_games:
+                commands.append({"command": "niuniu", "description": "牛牛·五张定胜负"})
+            if "pk" in enabled_games:
+                commands += [
+                    {"command": "pk", "description": "骰子PK·回复对方 /pk 积分"},
+                    {"command": "pkrank", "description": "PK榜·连胜与胜场"},
+                    {"command": "pkme", "description": "我的PK战绩"},
+                ]
         commands += [
             {"command": "help", "description": "命令与使用说明"},
             {"command": "rules", "description": "行为准则"},
@@ -706,9 +724,19 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                 ]
         return commands
 
+    def _enabled_game_plugins(self) -> frozenset[str] | None:
+        if self._plugins is None:
+            return None
+        return frozenset(pid for pid in self._GAME_COMMAND_PLUGINS if self._plugin_on(pid))
+
+    def _active_commands(self, admin: bool = False, *, group: bool = False
+                         ) -> list[dict[str, str]]:
+        return self._command_list(admin, group=group, game_plugins=self._enabled_game_plugins())
+
     def invalidate_commands(self) -> None:
         """Force command scopes to be rewritten on the next poll or verify."""
         self._commands_installed = False
+        self._commands_game_state = None
         self._chat_commands.clear()
 
     async def _sync_chat_commands(self, chat_id: Any, tg_user_id: str,
@@ -718,28 +746,29 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         admin = self.is_admin(self._member_for_chat(tg_user_id))
         lang = str(language).lower().split("-", 1)[0].split("_", 1)[0]
         lang = lang if re.fullmatch(r"[a-z]{2}", lang) else ""
+        game_state = self._enabled_game_plugins()
         if group:
             if not self._group_chat_allowed({"id": chat_id}):
                 return
-            chat_state = ("group-chat", lang)
+            chat_state = ("group-chat", lang, game_state)
             if self._chat_commands.get(f"gchat:{chat_id}") != chat_state:
                 for code in dict.fromkeys(["", "zh", "en", lang]):
                     result = await self._call("setMyCommands", {
                         "scope": {"type": "chat", "chat_id": chat_id},
                         "language_code": code,
-                        "commands": self._command_list(False, group=True),
+                        "commands": self._active_commands(False, group=True),
                     }, timeout=15)
                     if result is not True:
                         return
                 self._chat_commands[f"gchat:{chat_id}"] = chat_state
-            member_state = ("group-member", admin, lang)
+            member_state = ("group-member", admin, lang, game_state)
             member_key = f"gmember:{chat_id}:{tg_user_id}"
             if self._chat_commands.get(member_key) == member_state:
                 return
             scope = {"type": "chat_member", "chat_id": chat_id,
                      "user_id": int(tg_user_id) if str(tg_user_id).lstrip("-").isdigit()
                      else tg_user_id}
-            commands = self._command_list(admin, group=True)
+            commands = self._active_commands(admin, group=True)
             for code in dict.fromkeys(["", "zh", "en", lang]):
                 result = await self._call("setMyCommands", {
                     "scope": scope, "language_code": code, "commands": commands,
@@ -748,13 +777,13 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                     return
             self._chat_commands[member_key] = member_state
             return
-        state = (admin, lang)
+        state = (admin, lang, game_state)
         if self._chat_commands.get(str(chat_id)) == state:
             return
         for code in dict.fromkeys(["", "zh", "en", lang]):
             result = await self._call("setMyCommands", {
                 "scope": {"type": "chat", "chat_id": chat_id},
-                "language_code": code, "commands": self._command_list(admin),
+                "language_code": code, "commands": self._active_commands(admin),
             }, timeout=15)
             if result is not True:
                 return  # retry on the next update; don't cache a failed write
@@ -768,7 +797,8 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
 
     async def _install_commands(self) -> None:
         """Install private defaults, allowed-group menus, and drop stale scopes."""
-        if self._commands_installed or not self._token():
+        game_state = self._enabled_game_plugins()
+        if (self._commands_installed and self._commands_game_state == game_state) or not self._token():
             return
         for scope in (
             {"type": "default"},
@@ -780,14 +810,15 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                 await self._delete_command_scope(scope, lang)
         await self._delete_command_scope({"type": "all_chat_administrators"})
         await self._delete_command_scope({"type": "all_group_chats"})
+        private_commands = self._active_commands()
         result = await self._call("setMyCommands", {
-            "commands": self._command_list(),
+            "commands": private_commands,
         }, timeout=15)
         if result is not True:
             return
         private = await self._call("setMyCommands", {
             "scope": {"type": "all_private_chats"},
-            "commands": self._command_list(),
+            "commands": private_commands,
         }, timeout=15)
         if private is not True:
             return
@@ -797,16 +828,18 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                 await self._delete_command_scope({"type": "chat", "chat_id": stale}, lang)
                 await self._delete_command_scope(
                     {"type": "chat", "chat_id": int(stale)}, lang)
+        group_commands = self._active_commands(False, group=True)
         for chat_id in wanted:
             for lang in ("", "zh", "en"):
                 scoped = await self._call("setMyCommands", {
                     "scope": {"type": "chat", "chat_id": int(chat_id)},
                     "language_code": lang,
-                    "commands": self._command_list(False, group=True),
+                    "commands": group_commands,
                 }, timeout=15)
                 if scoped is not True:
                     return
         self._installed_group_chats = wanted
+        self._commands_game_state = game_state
         self._commands_installed = True
 
     def _check_bot_identity(self) -> None:
@@ -829,11 +862,13 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
             self._logo_photo_cache.clear()
             self._last_chat_mid.clear()
             self._commands_installed = False
+            self._commands_game_state = None
             self._bot_username = ""
 
     async def _ensure_identity(self) -> None:
         self._check_bot_identity()
-        if self._bot_username and self._commands_installed:
+        if (self._bot_username and self._commands_installed
+                and self._commands_game_state == self._enabled_game_plugins()):
             return
         me = await self._call("getMe", timeout=15)
         if not me:

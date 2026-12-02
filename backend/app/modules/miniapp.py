@@ -286,6 +286,7 @@ def register(app: Any) -> None:
             'bot_username': str(getattr(b, '_bot_username', '') or ''),
             'features': {
                 'points_ranking': bool(b and b._plugin_on('points_ranking')),
+                'games': bool(b and b._plugin_on('game_center')),
                 'shop': state.shop is not None,
                 'invites': getattr(state, 'registration', None) is not None,
             },

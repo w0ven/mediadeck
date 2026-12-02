@@ -118,6 +118,8 @@ with tempfile.TemporaryDirectory(prefix='gc-browser-') as directory:
                     uid = 'u'+str(message['user'])
                     app.state.points.add(uid, message['amount']-app.state.points.balance(uid), 'browser.fixture')
                     result = svc.wallet(uid)
+                elif kind == 'plugin':
+                    result = app.state.plugins.save(message['plugin'], enabled=message['enabled'])
                 elif kind == 'sse':
                     result = client.portal.call(first_frame, message['path'])
                 else:
@@ -1323,6 +1325,27 @@ test('table invite & empty seat actions: gomoku/xiangqi empty opponent bar, cent
     await page.locator('.gc-sheet [data-gc-share-tg]').waitFor();
     assert.match(await page.locator('.gc-sheet').innerText(), /德州扑克 · 普通场/);
     await closeSheet(page);
+    assert.equal(env.errors.length, 0, env.errors.join('\n'));
+  } finally { await env.close(); }
+});
+
+test('disabled game_center hides Mini App games tab and redirects games deep links to home', { timeout: 60000 }, async () => {
+  const env = await environment();
+  try {
+    await env.call({ kind: 'plugin', plugin: 'game_center', enabled: false });
+    const page = await env.pageFor(1);
+    await page.goto(ORIGIN + '/app');
+    await page.locator('#tabbar').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#tabbar [data-tab="games"]').isVisible(), false, 'games tab stays hidden when disabled');
+    const visibleTabs = await page.locator('#tabbar button:visible').evaluateAll(els => els.map(e => e.dataset.tab));
+    assert.deepEqual(visibleTabs, ['me', 'rank', 'req', 'bag']);
+
+    // Stale deep link to games must stay on home and never expose lobby cards.
+    await page.goto(ORIGIN + '/app?tgWebAppStartParam=games');
+    await page.locator('#tabbar').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#tabbar [data-tab="games"]').isVisible(), false);
+    assert.equal(await page.locator('.gc-lobby').count(), 0);
+    assert.match(await page.locator('#toast').innerText(), /暂未开放/);
     assert.equal(env.errors.length, 0, env.errors.join('\n'));
   } finally { await env.close(); }
 });

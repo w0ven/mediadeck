@@ -273,8 +273,12 @@
   }
 
   function current() { return S.stack.length ? S.stack[S.stack.length - 1] : null; }
+  function gamesEnabled() { return Boolean(S.me?.features?.games); }
   function syncChrome() {
     const top = current();
+    const gamesBtn = $('#tabbar [data-tab="games"]');
+    if (gamesBtn) gamesBtn.hidden = !gamesEnabled();
+    if (S.me && S.tab === 'games' && !gamesEnabled()) S.tab = 'me';
     $('#tabbar').hidden = !!top || !S.me;
     $$('#tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === S.tab));
     if (tg) { if (top) tg.BackButton.show(); else tg.BackButton.hide(); }
@@ -299,6 +303,7 @@
     if (S.stack.length) { S.stack.pop(); render(); }
   }
   function goTab(tab, opts = {}) {
+    if (tab === 'games' && !gamesEnabled()) tab = 'me';
     S.stack = [];
     S.tab = tab;
     if (opts.bag) S.bag = opts.bag;
@@ -1475,12 +1480,21 @@
       const deepLink = { devices: renderDevices, password: renderPassword }[params.get('page')];
       const gameLink = /^gc_([A-Za-z0-9_]+)$/.exec(start);
       if (gameLink || start === 'games' || !deepLink) {
-        // Explicit links only preview a table. Reopening restores an already seated member.
-        const tableId = gameLink ? gameLink[1] : await games.activeTable();
-        if (tableId || start === 'games') {
-          await loadMe();
-          S.tab = 'games';
-          if (tableId) S.stack.push({ render: alive => games.table(tableId, alive) });
+        await loadMe();
+        if (gamesEnabled()) {
+          // Explicit links only preview a table. Reopening restores an already seated member.
+          const tableId = gameLink ? gameLink[1] : await games.activeTable();
+          if (tableId || start === 'games') {
+            S.tab = 'games';
+            if (tableId) S.stack.push({ render: alive => games.table(tableId, alive) });
+          }
+        } else {
+          const tableId = gameLink ? null : await games.activeTable();
+          if (tableId) {
+            S.stack.push({ render: alive => games.table(tableId, alive) });
+          } else if (gameLink || start === 'games') {
+            toast('游戏中心暂未开放', true);
+          }
         }
       }
       if (deepLink && !gameLink && start !== 'games') S.stack.push({ render: deepLink });
