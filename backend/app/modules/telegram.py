@@ -378,6 +378,7 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         # Only interactive panels may be cleaned up, never unrelated notices.
         self._menu_panel: dict[str, int] = {}
         self._chat_commands: dict[str, tuple] = {}
+        self._chat_commands_games: dict[str, frozenset[str] | None] = {}
         self._card_actor: dict[str, str] = {}
         self._group_admins: dict[int, tuple[float, list[dict[str, Any]]]] = {}
         # Target selection outlives a prompt, but belongs to one message and
@@ -738,6 +739,7 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         self._commands_installed = False
         self._commands_game_state = None
         self._chat_commands.clear()
+        self._chat_commands_games.clear()
 
     async def _sync_chat_commands(self, chat_id: Any, tg_user_id: str,
                                   language: str = "", *, group: bool = False
@@ -750,8 +752,10 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         if group:
             if not self._group_chat_allowed({"id": chat_id}):
                 return
-            chat_state = ("group-chat", lang, game_state)
-            if self._chat_commands.get(f"gchat:{chat_id}") != chat_state:
+            chat_key = f"gchat:{chat_id}"
+            chat_state = ("group-chat", lang)
+            if (self._chat_commands.get(chat_key) != chat_state
+                    or self._chat_commands_games.get(chat_key) != game_state):
                 for code in dict.fromkeys(["", "zh", "en", lang]):
                     result = await self._call("setMyCommands", {
                         "scope": {"type": "chat", "chat_id": chat_id},
@@ -760,10 +764,12 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                     }, timeout=15)
                     if result is not True:
                         return
-                self._chat_commands[f"gchat:{chat_id}"] = chat_state
-            member_state = ("group-member", admin, lang, game_state)
+                self._chat_commands[chat_key] = chat_state
+                self._chat_commands_games[chat_key] = game_state
+            member_state = ("group-member", admin, lang)
             member_key = f"gmember:{chat_id}:{tg_user_id}"
-            if self._chat_commands.get(member_key) == member_state:
+            if (self._chat_commands.get(member_key) == member_state
+                    and self._chat_commands_games.get(member_key) == game_state):
                 return
             scope = {"type": "chat_member", "chat_id": chat_id,
                      "user_id": int(tg_user_id) if str(tg_user_id).lstrip("-").isdigit()
@@ -776,9 +782,12 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                 if result is not True:
                     return
             self._chat_commands[member_key] = member_state
+            self._chat_commands_games[member_key] = game_state
             return
-        state = (admin, lang, game_state)
-        if self._chat_commands.get(str(chat_id)) == state:
+        chat_key = str(chat_id)
+        state = (admin, lang)
+        if (self._chat_commands.get(chat_key) == state
+                and self._chat_commands_games.get(chat_key) == game_state):
             return
         for code in dict.fromkeys(["", "zh", "en", lang]):
             result = await self._call("setMyCommands", {
@@ -787,7 +796,8 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
             }, timeout=15)
             if result is not True:
                 return  # retry on the next update; don't cache a failed write
-        self._chat_commands[str(chat_id)] = state
+        self._chat_commands[chat_key] = state
+        self._chat_commands_games[chat_key] = game_state
 
     async def _delete_command_scope(self, scope: dict[str, Any],
                                     language: str = "") -> None:
@@ -854,6 +864,7 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
             self._pending.clear()
             self._gift_claims.clear()
             self._chat_commands.clear()
+            self._chat_commands_games.clear()
             self._card_actor.clear()
             self._group_admins.clear()
             self._admin_panels.clear()

@@ -593,7 +593,7 @@ def test_miniapp_hides_games_feature_and_invalidates_bot_commands_on_toggle(clie
     assert me['features']['games'] is False
 
     app.state.telegram._commands_installed = True
-    app.state.telegram._chat_commands['1'] = (False, '', frozenset())
+    app.state.telegram._chat_commands['1'] = (False, '')
     assert client.post('/api/plugins/game_center', json={'enabled': True}).status_code == 200
     assert app.state.telegram._commands_installed is False
     assert app.state.telegram._chat_commands == {}
