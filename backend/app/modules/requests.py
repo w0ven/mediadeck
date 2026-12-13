@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from app.core.errors import ConfigError
+from app.modules.service_controls import requests_paused
 
 STATUSES = ("open", "accepted", "rejected", "cancelled")
 ACTIVE_STATUSES = ("open",)
@@ -338,6 +339,8 @@ class RequestService:
         demand=None,
         create_key=None,
     ):
+        if requests_paused():
+            raise RequestError("requests_paused")
         if media_type not in MEDIA_TYPES:
             raise RequestError("必须明确选择电影或剧集")
         try:
@@ -496,6 +499,8 @@ class RequestService:
         raise RequestError("旧二次处理操作已停用，请刷新后直接接受或拒绝待处理请求")
 
     def follow(self, rid, actor):
+        if requests_paused():
+            raise RequestError("requests_paused")
         with self._transaction() as c:
             row = self.get(rid)
             if not row or row["status"] != "open" or not self._members.get(actor):

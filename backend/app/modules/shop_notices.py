@@ -8,6 +8,7 @@ from html import escape
 
 from app.modules.economy_rules import economy_write
 from app.modules.report_delivery import CALL_DELIVERY
+from app.modules.service_controls import group_posts_paused
 
 
 def migrate(db):
@@ -22,7 +23,7 @@ def migrate(db):
 
 def destination(config):
     from app.modules.settings import parse_group_interaction_chats
-    if config.get('shop_purchase_broadcast') is not True or not config.get('enabled'):
+    if group_posts_paused() or config.get('shop_purchase_broadcast') is not True or not config.get('enabled'):
         return '', []
     bot = str(config.get('bot_token') or '').split(':', 1)[0]
     if not bot.isdecimal() or int(bot) <= 0:

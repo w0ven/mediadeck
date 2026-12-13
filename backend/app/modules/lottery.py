@@ -19,6 +19,7 @@ from app.modules.economy_rules import BEIJING, economy_write, encode, validate_b
 from app.modules.inventory import InventoryService
 from app.modules.registration import generate_code
 from app.modules.report_delivery import CALL_DELIVERY
+from app.modules.service_controls import group_posts_paused
 
 ENTRY_FEE_UNSET = object()
 RULES = ('每个 Telegram 每期仅一次、最多一奖；报名时须属于发布群且符合参与对象。'
@@ -1243,6 +1244,8 @@ class LotteryService:
         return CALL_DELIVERY.get() or {}, str(_CALL_ERROR.get() or '').lower()
 
     async def deliver_notices(self, lottery_id=None):
+        if group_posts_paused():
+            return
         now = int(time.time())
         # A crashed sender might have reached Telegram. Never replay an expired lease.
         self.db.execute("UPDATE lottery_notices SET state='unknown',error='发送进程中断，需人工核验' WHERE state='sending' AND updated_at<?", (now - 180,))

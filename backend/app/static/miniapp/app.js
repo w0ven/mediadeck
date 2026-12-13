@@ -1012,6 +1012,8 @@
   }
   async function renderReq(alive) {
     const r = S.req;
+    const historyOnly = S.me?.features?.request_history_only;
+    if (historyOnly) Object.assign(r, { q: '', results: null, page: 1 });
     setScreen(`<div id="req-quota"></div>
       <form class="search" id="req-form">${icon('search')}<input id="req-q" type="search" enterkeyhint="search" placeholder="输入片名搜索" value="${esc(r.q)}" maxlength="100">
         ${r.q ? '<button class="search-clear" type="button" id="req-clear" aria-label="清空搜索">×</button>' : ''}
@@ -1031,6 +1033,7 @@
       Object.assign(r, { q, results: null, page: 1 });
       render();
     };
+    if (historyOnly) $('#req-form').remove();
     $$('[data-type]', screen).forEach((b) => {
       b.onclick = () => { r.type = b.dataset.type; r.results = null; r.page = 1; render(); };
     });
@@ -1039,7 +1042,7 @@
       loading(body);
       const mine = await api('/api/app/requests/mine');
       if (!alive()) return;
-      $('#req-quota').innerHTML = quotaCard(mine);
+      if (!historyOnly) $('#req-quota').innerHTML = quotaCard(mine);
       const filteredRows = r.type ? mine.rows.filter((row) => (r.type === 'movie' ? row.media_label === '电影' : row.media_label === '剧集')) : mine.rows;
       body.innerHTML = `<div class="h"><span>我的求片</span>${mine.rows.length ? `<span class="muted">共 ${mine.rows.length} 条</span>` : ''}</div>${filteredRows.length ? `<div class="list">${filteredRows.map((row, idx) => {
         const [cls, label] = REQ_STATUS[row.status] || ['', row.status_label || row.status];
@@ -1047,7 +1050,7 @@
         return `<div class="rrow"><span class="grow"><span class="small"><b>${esc(row.title || '未命名')}</b></span>
           <div class="tiny muted">${esc(row.media_label || '')}${row.demand_text ? ' · ' + esc(row.demand_text) : ''} · ${day(row.created_at)}${row.followed ? ' · 关注' : ''}</div></span>
           <span style="display:flex;align-items:center"><span class="chip ${cls}">${esc(label)}</span>${cancelBtn}</span></div>`;
-      }).join('')}</div>` : `<div class="empty">${mine.rows.length ? '当前类型下没有求片记录。' : '还没有求过片。搜一下想看的电影或剧集吧。'}</div>`}`;
+      }).join('')}</div>` : `<div class="empty">${mine.rows.length ? '当前类型下没有求片记录。' : historyOnly ? '暂无求片记录。' : '还没有求过片。搜一下想看的电影或剧集吧。'}</div>`}`;
       $$('[data-req-cancel]', body).forEach((b) => {
         b.onclick = async () => {
           const row = filteredRows[Number(b.dataset.reqCancel)];

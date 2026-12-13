@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from app.modules.economy_rules import BEIJING, economy_write, encode
 from app.modules.report_delivery import CALL_DELIVERY, failure, record_failure
+from app.modules.service_controls import quiet_target
 from app.modules.usage import run_usage_io
 
 KIND = 'activity.expiry.notice'
@@ -23,7 +24,7 @@ KIND = 'activity.expiry.notice'
 def destination(config):
     bot_id = str(config.get('bot_token') or '').split(':', 1)[0]
     chat = str(config.get('registration_notify_chat_id') or '').strip()
-    if not bot_id.isdecimal() or int(bot_id) <= 0 or not chat:
+    if not bot_id.isdecimal() or int(bot_id) <= 0 or not chat or quiet_target(chat):
         return None
     return bot_id, chat, config.get('registration_notify_thread_id')
 

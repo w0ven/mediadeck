@@ -13,6 +13,7 @@ from app.modules.invite_tree import (
     active_suspension,
     decide_case,
 )
+from app.modules.service_controls import group_posts_paused
 
 STATUS_ICONS = {"active": "🟢", "pending": "🕓", "expired": "⚪", "suspended": "🔴",
                 "exhausted": "🔴", "deleted": "⛔"}
@@ -93,6 +94,8 @@ class InviteBotMixin:
     # -- group card ------------------------------------------------------------
 
     def _invite_case_target(self) -> tuple[str, int | None]:
+        if group_posts_paused():
+            return '', None
         cfg = self._cfg()
         chat = str(cfg.get('registration_notify_chat_id') or '').strip()
         if chat:

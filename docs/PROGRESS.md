@@ -2,6 +2,11 @@
 
 Newest entries first. Every working session appends one entry.
 
+## 2026-12-13 — reversible group bulletin and request intake controls
+
+- Set `MEDIADECK_PAUSE_GROUP_POSTS=1` to silence proactive group bulletins while keeping private and in-chat replies. Set `MEDIADECK_PAUSE_REQUESTS=1` for history and cancellation only; stale submission buttons do not post a reply. Unset either switch and restart to restore that feature.
+- Tested transport filters, scheduled posts, stale drafts, request quotas, Mini App history and cancellation. No schema migration. Next: verify the selected flags after deployment.
+
 ## 2026-11-20 — raise TCP listen backlog on streaming gateway and loopback agent HTTP servers
 
 - Python's standard `ThreadingHTTPServer` defaults to `request_queue_size = 5` (`listen(fd, 5)`),

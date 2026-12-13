@@ -17,6 +17,7 @@ from app.modules.requests import (
     number_ranges,
     numbers,
 )
+from app.modules.service_controls import quiet_target, requests_paused
 from app.modules.tmdb import parse_link, poster_url
 
 ACCEPT_NOTICE = "已接受，等待下载并入库。"
@@ -27,6 +28,19 @@ def button(label, action):
 
 
 class RequestBotMixin:
+    @staticmethod
+    def _rq_submission_button(data):
+        if data in ("req_new", "req_ok", "request_center"):
+            return True
+        if not data.startswith("rq:"):
+            return False
+        action = data.split(":", 2)[-1].partition(":")[0]
+        return action in {
+            "new", "submit", "follow", "searchretry", "searchfilters", "searchclear", "searchtype",
+            "candidates", "candidate", "pick", "type", "year", "clearyear", "preview", "selectseasons",
+            "allseasons", "rescope", "scope", "option", "options", "save",
+        }
+
     def _requests_ready(self):
         return self._requests is not None
 
@@ -253,6 +267,12 @@ class RequestBotMixin:
             await self._show(chat, "求片功能未开启或当前 Telegram 未绑定账号。")
             return
         self._pending.pop(self._pkey(chat), None)
+        if requests_paused():
+            rows = [[button("我的求片", "list:mine"), button("我的关注", "list:follow")]]
+            if self._rq_staff(member):
+                rows.append([button("📥 上片员工作台", "list:staff")])
+            rows.append([{"text": "◀ 返回首页", "callback_data": "home"}])
+            return await self._rq_render(chat, mid, member, "📋 <b>求片记录</b>", rows)
         left = self._requests.remaining(member["emby_user_id"])
         rows = [
             [button("➕ 发起求片", "new")],
@@ -632,7 +652,7 @@ class RequestBotMixin:
     async def _rq_announce(self, row, payload):
         """One group bulletin per arrival stage; a missing poster falls back to text."""
         chat = str(payload.get("chat") or "").strip()
-        if not chat or row["status"] != "accepted":
+        if not chat or quiet_target(chat) or row["status"] != "accepted":
             return True, None
         body = self._rq_announce_text(row, payload.get("stage"))
         photo = poster_url(row.get("poster_path") or "")
@@ -690,7 +710,7 @@ class RequestBotMixin:
                 keys.append([button("✅ 接受请求", "accept"), button("拒绝请求", "reject")])
             elif own:
                 keys.append([button("撤回求片", "cancel")])
-            elif discovery:
+            elif discovery and not requests_paused():
                 p["same"] = rid
                 keys.append([button("免费关注", "follow")])
         keys.append([button("◀ 返回工作台" if staff else "◀ 返回求片中心" if discovery
@@ -997,6 +1017,9 @@ class RequestBotMixin:
         )
         if not waiting:
             return False
+        if requests_paused() and waiting["kind"] in ("search", "year", "simple_seasons", "seasons", "episodes", "version", "option"):
+            self._rq_clear_input(chat)
+            return not text.startswith("/")
         if waiting["kind"] in ("ask", "reply", "internal", "correct", "refund"):
             self._rq_clear_input(chat)
             await self._show(chat, "原 Bot 输入已停用，请重新打开工单。历史记录保留。")
