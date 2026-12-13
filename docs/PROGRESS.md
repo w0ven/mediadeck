@@ -2,6 +2,11 @@
 
 Newest entries first. Every working session appends one entry.
 
+## 2026-12-13 — optional periodic streaming ceiling
+
+- `--periodic-cap MIN_BPS MAX_BPS SECONDS` adds a per-account ceiling in bytes per second across both pools. Each time window has its own sample, including for ongoing transfers. Reconnects do not reroll it. A stricter signed rate still wins. Omit the option for the original behavior.
+- Validate rollover, reconnection, isolation and lower limits with the relay tests. Next: verify node configuration at rollout.
+
 ## 2026-12-13 — reversible group bulletin and request intake controls
 
 - Set `MEDIADECK_PAUSE_GROUP_POSTS=1` to silence proactive group bulletins while keeping private and in-chat replies. Set `MEDIADECK_PAUSE_REQUESTS=1` for history and cancellation only; stale submission buttons do not post a reply. Unset either switch and restart to restore that feature.
