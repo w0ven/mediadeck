@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from app.core.errors import ConfigError
 from app.modules.member_ops import execute_delete
 from app.modules.plugins import Field, Plugin, Spec
+from app.modules.service_controls import group_posts_paused
 
 RULE_DEFAULTS = {'targets': [], 'gate_enabled': False, 'delete_enabled': False,
                  'generation': '', 'enabled_since': 0}
@@ -374,6 +375,8 @@ class GroupMembership:
             return row
 
     def _group_notice_target(self) -> tuple[str, Any] | None:
+        if group_posts_paused():
+            return None
         cfg = self.bot._cfg()
         allowlist = self.bot._group_allowlist() if hasattr(self.bot, '_group_allowlist') else []
         notify_chat = str(cfg.get('registration_notify_chat_id') or '').strip()

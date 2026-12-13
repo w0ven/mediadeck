@@ -7,6 +7,7 @@ import time
 from html import escape
 from typing import Any
 
+from app.modules.service_controls import quiet_target
 from app.modules.usage import run_usage_io
 
 
@@ -42,6 +43,8 @@ class GiftReceipts:
             thread_id = grant['origin_thread_id']
             bot_id = grant['origin_bot_id']
             origin_message_id = grant['origin_message_id']
+        if quiet_target(chat_id):
+            return None
         tg_id = str(admission.tg_user_id)
         expires = member.get('expires_at_effective', member.get('expires_at'))
         term = time.strftime('%Y-%m-%d 到期', time.localtime(expires)) if expires else '永久'

@@ -454,3 +454,52 @@ def test_refresh_retires_deleted_telegram_card_instead_of_retrying_forever(bot):
     assert not bot.db.one("SELECT 1 FROM request_cards WHERE chat_id='801' AND message_id=?", (dead_card['message_id'],))
     assert bot.db.one("SELECT 1 FROM request_cards WHERE chat_id='802' AND message_id=?", (alive_card['message_id'],))
 
+
+
+def test_quiet_requests_ignore_commands_drafts_and_old_buttons(bot, monkeypatch):
+    from app.modules.requests import RequestError
+
+    message(bot, '/requests')
+    tap(bot, 'new')
+    message(bot, 'https://www.themoviedb.org/movie/550')
+    stale = card_with(bot, 'submit')
+    message(bot, '/requests', '901')
+    tap(bot, 'new', '901')
+    monkeypatch.setenv('MEDIADECK_PAUSE_REQUESTS', '1')
+    bot.transport.calls.clear()
+    tap(bot, 'submit', card=stale)
+    message(bot, '测试', '901')
+    for cmd in ('/request', '/requests', '/start requests', '/requests@anybot'):
+        message(bot, cmd)
+    assert all(method == 'answerCallbackQuery' and not body.get('text') for method, body in bot.transport.calls)
+    assert not bot.service.list()
+    assert not any(c['command'] == 'requests' for c in bot._command_list())
+    assert any(b.get('callback_data') == 'my_requests' for row in bot.member_menu() for b in row)
+    with pytest.raises(RequestError):
+        run(bot.service.create('u1', 'movie', 550))
+    with pytest.raises(RequestError):
+        bot.service.follow(1, 'u2')
+    assert not bot.db.query('SELECT * FROM request_outbox')
+    assert not bot.service.used('u1')
+
+
+def test_group_bulletins_are_silent_but_private_and_interactive_messages_remain(bot, monkeypatch):
+    from app.modules import plugins_builtin as plugins
+    from app.modules.shop_notices import destination
+
+    monkeypatch.setenv('MEDIADECK_PAUSE_GROUP_POSTS', '1')
+    for cls in (plugins.RankingsPostPlugin, plugins.RankingsWeeklyPlugin,
+                plugins.WatchRankPostPlugin, plugins.WatchRankWeeklyPlugin):
+        assert run(cls.run(None, {'chat_id': '-10055'}))['skipped']
+    assert bot._invite_case_target() == ('', None)
+    assert bot.membership._group_notice_target() is None
+    assert destination(dict(bot.cfg, shop_purchase_broadcast=True)) == ('', [])
+    assert run(bot._rq_announce({'status': 'accepted'}, {'chat': '-10055'})) == (True, None)
+    assert not bot.transport.calls
+    assert run(TelegramBot._call(bot, 'sendMessage', {'chat_id': '-10055'})) is None
+    assert run(bot._call_multipart('sendPhoto', {'chat_id': '@example'}, {})) is None
+    assert not bot._quiet_post('sendMessage', {'chat_id': '900'})
+    assert not bot._quiet_post('getChatMember', {'chat_id': '-10055'})
+    with bot._bind_session('-10055', '900', group=True):
+        assert not bot._quiet_post('sendMessage', {'chat_id': '-10055'})
+        assert bot._quiet_post('sendPhoto', {'chat_id': '-10066'})

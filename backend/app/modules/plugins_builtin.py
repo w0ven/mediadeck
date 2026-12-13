@@ -47,6 +47,7 @@ from app.modules.plugins_points import POINTS_PLUGINS
 from app.modules.points_ranking import PointsRankingPlugin
 from app.modules.poker import PokerPlugin
 from app.modules.scratch9 import Scratch9Plugin
+from app.modules.service_controls import quiet_target
 from app.modules.watch_rewards_plugin import WatchRewardsPlugin
 
 # How long a "we told you" note is kept before it is considered stale. Without
@@ -672,6 +673,8 @@ class RankingsPostPlugin(Plugin):
 
     async def run(self, config: dict[str, Any]) -> dict[str, Any]:
         chat = str(config.get("chat_id") or "").strip()
+        if quiet_target(chat):
+            return {"ok": True, "skipped": True}
         if not chat:
             return {"ok": False, "错误": "未填写推送目标"}
         if not _telegram_ready(self.ctx):
@@ -705,6 +708,8 @@ class RankingsWeeklyPlugin(Plugin):
 
     async def run(self, config: dict[str, Any]) -> dict[str, Any]:
         chat = str(config.get("chat_id") or "").strip()
+        if quiet_target(chat):
+            return {"ok": True, "skipped": True}
         if not chat:
             return {"ok": False, "错误": "未填写推送目标"}
         if not _telegram_ready(self.ctx):
@@ -738,6 +743,8 @@ class WatchRankPostPlugin(Plugin):
 
     async def run(self, config: dict[str, Any]) -> dict[str, Any]:
         chat = str(config.get("chat_id") or "").strip()
+        if quiet_target(chat):
+            return {"ok": True, "skipped": True}
         if not chat:
             return {"ok": False, "错误": "未填写推送目标"}
         if not _telegram_ready(self.ctx):
@@ -771,6 +778,8 @@ class WatchRankWeeklyPlugin(Plugin):
 
     async def run(self, config: dict[str, Any]) -> dict[str, Any]:
         chat = str(config.get("chat_id") or "").strip()
+        if quiet_target(chat):
+            return {"ok": True, "skipped": True}
         if not chat:
             return {"ok": False, "错误": "未填写推送目标"}
         if not _telegram_ready(self.ctx):

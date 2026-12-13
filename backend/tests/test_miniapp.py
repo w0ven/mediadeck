@@ -609,3 +609,16 @@ def test_miniapp_hides_games_feature_and_invalidates_bot_commands_on_toggle(clie
 
 
 
+
+
+def test_request_pause_keeps_history_and_cancel(client, monkeypatch):
+    payload = {'media_type': 'movie', 'tmdb_id': 9002, 'create_key': 'a' * 32}
+    created = client.post('/api/app/requests', headers=headers(), json=payload).json()
+    monkeypatch.setenv('MEDIADECK_PAUSE_REQUESTS', '1')
+    assert client.get('/api/app/me', headers=headers()).json()['features']['request_history_only']
+    for path in ('/api/app/requests/check', '/api/app/requests'):
+        response = client.post(path, headers=headers(777000222), json=dict(payload, create_key='b' * 32))
+        assert response.status_code == 409 and not response.content
+    assert not client.get('/api/app/requests/mine', headers=headers(777000222)).json()['rows']
+    assert client.get('/api/app/requests/mine', headers=headers()).json()['rows'][0]['can_cancel']
+    assert client.post(f"/api/app/requests/{created['id']}/cancel", headers=headers()).json()['ok']

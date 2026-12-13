@@ -83,6 +83,7 @@ from app.modules.red_packets import CALLBACKS as PACKET_CALLBACKS
 from app.modules.report_delivery import CALL_DELIVERY
 from app.modules.report_delivery import failure as delivery_failure
 from app.modules.requests import RequestError
+from app.modules.service_controls import quiet_target, requests_paused
 from app.modules.settings import parse_group_interaction_chats
 from app.modules.shop import ShopError
 from app.modules.stats import ranking_stamp
@@ -528,10 +529,19 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
             _QUIET_CALL.reset(token)
         return False
 
+    def _quiet_post(self, method: str, payload: dict[str, Any] | None) -> bool:
+        chat = (payload or {}).get('chat_id')
+        if not method.startswith(('send', 'copyMessage', 'forwardMessage')) or not quiet_target(chat):
+            return False
+        # A reply belongs to the group that issued the command, not any other group.
+        return not (_GROUP.get() and _SESSION.get() and self._in_bound_chat(chat))
+
     async def _call(self, method: str, payload: dict[str, Any] | None = None,
                     timeout: float = 20) -> Any:
         _CALL_ERROR.set('')
         CALL_DELIVERY.set(None)
+        if self._quiet_post(method, payload):
+            return None
         auth_part = self._token()
         if not auth_part:
             return None
@@ -603,6 +613,8 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                                timeout: float = 40) -> Any:
         _CALL_ERROR.set('')
         CALL_DELIVERY.set(None)
+        if self._quiet_post(method, fields):
+            return None
         auth_part = self._token()
         if not auth_part:
             return None
@@ -669,10 +681,9 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
             {"command": "usage", "description": "权益与观看时长"},
         ]
         if not group:
-            commands += [
-                {"command": "requests", "description": "求片中心·搜索与提交"},
-                {"command": "rebind", "description": "Telegram 换绑申请"},
-            ]
+            if not requests_paused():
+                commands.append({"command": "requests", "description": "求片中心·搜索与提交"})
+            commands.append({"command": "rebind", "description": "Telegram 换绑申请"})
         commands += [
             {"command": "pointsrank", "description": "积分排行榜·可用积分"},
             {"command": "rank", "description": "昨日观看榜·加 影片 查电影/剧集"},
@@ -1415,7 +1426,8 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
              {"text": "服务器线路", "icon_custom_emoji_id": custom_emoji_id("btn_nodes"), "callback_data": "me_nodes"}],
             [{"text": "媒体库统计", "icon_custom_emoji_id": custom_emoji_id("btn_stats"), "callback_data": "library_stats"},
              {"text": "观影/积分榜", "icon_custom_emoji_id": custom_emoji_id("btn_rank"), "callback_data": "rank"}],
-            [{"text": "求片中心", "icon_custom_emoji_id": custom_emoji_id("btn_req"), "callback_data": "request_center"},
+            [{"text": "我的求片" if requests_paused() else "求片中心", "icon_custom_emoji_id": custom_emoji_id("btn_req"),
+              "callback_data": "my_requests" if requests_paused() else "request_center"},
              {"text": "背包与商城", "icon_custom_emoji_id": custom_emoji_id("btn_bag"), "callback_data": "bag"}],
         ]
 
@@ -1568,7 +1580,7 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                 "<b>菜单</b>",
                 "· 我的账号：到期、积分、等级、设备和密码",
                 "· 播放线路：服务器地址和连接说明",
-                "· 求片中心：搜索影片，确认后提交",
+                "· 我的求片：查看历史记录" if requests_paused() else "· 求片中心：搜索影片，确认后提交",
                 "· 背包：积分商城、道具、称号、邀请码",
                 "· 换绑 TG：更换 Telegram 后保留原账号",
                 "",
@@ -4060,7 +4072,7 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
                 ])
         if granted_special or new_level >= 5:
             group_chat = str(self._cfg().get("registration_notify_chat_id") or "").strip()
-            if group_chat:
+            if group_chat and not quiet_target(group_chat):
                 who = self._member_nickname(member, link=True, fallback="道友") or "<b>一位道友</b>"
                 grp_head = (
                     f"{celeb} <b>圣谕敕封喜报</b> · 恭贺 {who} 获封 {lv_ic} <b>Lv{new_level} {lv_name}</b>！"
@@ -5184,6 +5196,11 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
     async def _handle_bound_message(self, message: dict[str, Any], chat_id: Any,
                                     tg_user_id: str, tg_username: str, tg_name: str,
                                     text: str, in_group: bool) -> None:
+        if requests_paused() and text:
+            words = text.split()
+            verb = words[0].lower().split('@', 1)[0] if words else ''
+            if verb in ('/request', '/requests') or (verb == '/start' and words[1:2] == ['requests']):
+                return
         activity_command = text.lower().split('@')[0]
         actions = {'/renew30': 'renew', '/autorenew_on': 'auto:on', '/autorenew_off': 'auto:off',
                    '/activity': 'status', '等级权益': 'status', '保号': 'status',
@@ -5437,6 +5454,9 @@ class TelegramBot(MemberCardMixin, ActivityBotMixin, InviteBotMixin, GroupComman
         tg_user_id = str(from_user.get("id") or "")
         tg_name = from_user.get("first_name") or "朋友"
         callback_id = str(callback.get("id") or "")
+        if requests_paused() and self._rq_submission_button(data):
+            await self._answer_callback(callback_id)
+            return
         if data.startswith(PLAY_CALLBACKS):
             await self._play_callback(data, message, from_user, callback_id)
             return

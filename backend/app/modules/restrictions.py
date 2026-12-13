@@ -14,6 +14,7 @@ from typing import Any
 from app.modules.enforcement import BLOCKING_STATES, EnforcementService
 from app.modules.member_ops import observe_one, record_remote
 from app.modules.report_delivery import CALL_DELIVERY, failure, record_failure
+from app.modules.service_controls import group_posts_paused
 from app.modules.session_clients import DEFAULT as CLIENT_DEFAULT
 from app.modules.session_clients import matches, validate_config
 
@@ -191,7 +192,7 @@ class RestrictionService:
                     event_id = cursor.lastrowid
                     tg = self.telegram_config()
                     targets = [("private", str(member.get("tg_user_id") or ""))]
-                    targets += [("group:" + str(chat), str(chat)) for chat in tg.get("group_interaction_chats", [])]
+                    targets += [("group:" + str(chat), str(chat)) for chat in tg.get("group_interaction_chats", []) if not group_posts_paused()]
                     if len(targets) == 1:
                         targets.append(("group:", ""))
                     for kind, chat in targets:
@@ -364,7 +365,7 @@ class RestrictionService:
                 event_id = conn.execute("INSERT INTO restriction_events(user_id,username,tg_user_id,rule,action,session_id,evidence_json,created_at,updated_at) VALUES(?,?,?,'manual',?,?,?,?,?)",
                                         (uid, str(user.get("Name") or member.get("username") or uid), str(member.get("tg_user_id") or ""), action, request_id, json.dumps({"actor": actor}), now, now)).lastrowid
                 targets = [("private", str(member.get("tg_user_id") or ""))]
-                targets += [("group:" + str(chat), str(chat)) for chat in self.telegram_config().get("group_interaction_chats", [])]
+                targets += [("group:" + str(chat), str(chat)) for chat in self.telegram_config().get("group_interaction_chats", []) if not group_posts_paused()]
                 if len(targets) == 1:
                     targets.append(("group:", ""))
                 for kind, chat in targets:
@@ -447,6 +448,9 @@ class RestrictionService:
         async with self._notice_lock:
             rows = self.db.query("SELECT n.*,e.user_id,e.tg_user_id,e.username,e.rule,e.action,e.status,e.result,e.evidence_json FROM restriction_notices n JOIN restriction_events e ON e.id=n.event_id WHERE n.state IN ('pending','retry') AND n.next_at<=? AND e.status<>'pending' ORDER BY n.id LIMIT 20", (int(time.time()),))
             for row in rows:
+                if row["kind"].startswith("group:") and group_posts_paused():
+                    self.db.execute("UPDATE restriction_notices SET state='skipped' WHERE id=?", (row["id"],))
+                    continue
                 self.db.execute("UPDATE restriction_notices SET state='sending',attempts=attempts+1 WHERE id=?", (row["id"],))
                 row["attempts"] += 1
                 name = html.escape(row["username"])

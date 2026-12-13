@@ -27,6 +27,7 @@ from app.modules.invite_tree import InviteTree, active_suspension
 from app.modules.member_devices import device_cap
 from app.modules.points_ranking import PointsRankingService
 from app.modules.requests import RequestError, normalize_demand
+from app.modules.service_controls import requests_paused
 from app.modules.tmdb import poster_url
 from app.modules.usage import run_usage_io
 
@@ -216,6 +217,8 @@ def register(app: Any) -> None:
             ver = str((await asyncio.to_thread(state.updater.version)).get('commit') or '')
         except Exception:  # noqa: BLE001 - version stamping must never break the page
             ver = ''
+        if requests_paused():
+            ver = f'{ver}-history'
         if ver:
             for asset in ('app.css', 'app.js', 'games.css', 'games.js', 'lottery.css', 'lottery.js', 'ux.js',
                           'vendor/thumbmark.umd.js'):
@@ -285,6 +288,7 @@ def register(app: Any) -> None:
                        for row in config['levels']],
             'bot_username': str(getattr(b, '_bot_username', '') or ''),
             'features': {
+                'request_history_only': requests_paused(),
                 'points_ranking': bool(b and b._plugin_on('points_ranking')),
                 'games': bool(b and b._plugin_on('game_center')),
                 'shop': state.shop is not None,
@@ -658,6 +662,8 @@ def register(app: Any) -> None:
 
     @app.post('/api/app/requests/check')
     async def app_request_check(payload: dict = Body(...), ctx=Ctx):  # noqa: B008
+        if requests_paused():
+            return Response(status_code=409)
         try:
             demand = demand_from(payload)
             same = await io(state.requests.same_demand, payload['media_type'], int(payload['tmdb_id']), demand)
@@ -669,6 +675,8 @@ def register(app: Any) -> None:
 
     @app.post('/api/app/requests')
     async def app_request_create(payload: dict = Body(...), ctx=Ctx):  # noqa: B008
+        if requests_paused():
+            return Response(status_code=409)
         key = str(payload.get('create_key') or '')
         if not 16 <= len(key) <= 64:
             raise _fail(400, 'bad_request', '请重新确认后提交')
