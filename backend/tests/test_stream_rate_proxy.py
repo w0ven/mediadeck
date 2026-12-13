@@ -371,3 +371,48 @@ def test_signed_zero_fallback_and_mixed_entitlements():
     limiter.leave("same", first)
     limiter.leave("same", second)
     assert not limiter.members
+
+
+def test_periodic_cap_tracks_active_transfers_and_survives_seeks(monkeypatch):
+    from types import SimpleNamespace
+
+    limiter = rate_proxy.AggregateLimiter((500_000, 2_000_000, 30))
+    limiter._salt = b'unit-test'
+    now = [29.9]
+    monkeypatch.setattr(rate_proxy, 'time', SimpleNamespace(
+        time=lambda: now[0], monotonic=lambda: 0.0, sleep=lambda _: None))
+    a = limiter.join('alice', RATE_15)
+    b = limiter.join('alice', RATE_35)
+    limiter.join('bob', RATE_15)
+
+    def budget(key):
+        entry = limiter.members[key]
+        start = entry['next']
+        limiter.reserve(key, 1000)
+        return round(1000 / (entry['next'] - start))
+
+    first = budget('alice')
+    assert 500_000 <= first <= 2_000_000
+    assert budget('bob') != first
+    limiter.leave('alice', a)
+    assert budget('alice') == first
+    limiter.leave('alice', b)
+    limiter.join('alice', RATE_CARD)
+    assert budget('alice') == first
+    now[0] = 30
+    second = budget('alice')
+    assert second != first and 500_000 <= second <= 2_000_000
+    assert limiter.quantum('alice') == min(rate_proxy.CHUNK, second // 100)
+    low = limiter.join('alice', 200_000)
+    assert budget('alice') == 200_000
+    limiter.leave('alice', low)
+    assert budget('alice') == second
+    for slot in range(2, 102):
+        now[0] = slot * 30
+        assert 500_000 <= budget('alice') <= 2_000_000
+
+
+@pytest.mark.parametrize('bad', [(0, 1000, 2), (1000, 900, 2), (1000, 2000, 0)])
+def test_periodic_cap_invalid_config(bad):
+    with pytest.raises(ValueError):
+        rate_proxy.AggregateLimiter(bad)

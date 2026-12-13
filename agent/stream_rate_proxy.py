@@ -8,7 +8,9 @@ node, or each pool would have a separate budget. No filesystem access here.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
+import os
 import re
 import threading
 import time
@@ -33,7 +35,13 @@ class AggregateLimiter:
     an existing stream's entitlement). No idle credit / seek burst accrues.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, periodic_cap: tuple[int, int, int] | None = None) -> None:
+        if periodic_cap:
+            low, high, seconds = periodic_cap
+            if not (0 < low <= high and seconds > 0):
+                raise ValueError("expected 0 < minimum <= maximum and a positive period")
+        self.periodic_cap = periodic_cap
+        self._salt = os.urandom(16) if periodic_cap else b""
         self.lock = threading.Lock()
         self.members: dict[str, dict] = {}
 
@@ -51,10 +59,23 @@ class AggregateLimiter:
             if not entry["rates"]:
                 del self.members[key]
 
+    def _rate(self, key: str, entry: dict) -> int:
+        rate = min(entry["rates"].values())
+        if not self.periodic_cap:
+            return rate
+        low, high, seconds = self.periodic_cap
+        slot = int(time.time()) // seconds
+        if slot != entry.get("slot"):
+            # Recreating the last connection during a seek must not reroll the cap.
+            sample = hashlib.blake2s(f"{slot}:{key}".encode(), key=self._salt, digest_size=8)
+            entry["cap"] = low + int.from_bytes(sample.digest(), "big") % (high - low + 1)
+            entry["slot"] = slot
+        return min(rate, entry["cap"])
+
     def reserve(self, key: str, size: int) -> None:
         with self.lock:
             entry = self.members[key]
-            rate = min(entry["rates"].values())
+            rate = self._rate(key, entry)
             now = time.monotonic()
             departure = max(now, entry["next"])
             entry["next"] = departure + size / rate
@@ -64,7 +85,7 @@ class AggregateLimiter:
 
     def quantum(self, key: str) -> int:
         with self.lock:
-            return min(CHUNK, max(1, min(self.members[key]["rates"].values()) // 100))
+            return min(CHUNK, max(1, self._rate(key, self.members[key]) // 100))
 
 
 def parse_rate(value: str) -> int:
@@ -82,10 +103,11 @@ class RateServer(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 256
 
-    def __init__(self, bind: tuple[str, int], routes: dict[str, int]):
+    def __init__(self, bind: tuple[str, int], routes: dict[str, int], *,
+                 periodic_cap: tuple[int, int, int] | None = None):
         super().__init__(bind, RateHandler)
         self.routes = routes
-        self.limiter = AggregateLimiter()
+        self.limiter = AggregateLimiter(periodic_cap)
 
 
 class RateHandler(BaseHTTPRequestHandler):
@@ -191,6 +213,8 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=9820)
     parser.add_argument("--pool", action="append", required=True,
                         help="/pool-prefix/:reader-port (repeat for every pool)")
+    parser.add_argument("--periodic-cap", type=int, nargs=3, metavar=("MIN_BPS", "MAX_BPS", "SECONDS"),
+                        help="optional per-account random ceiling in bytes/s, refreshed every period")
     args = parser.parse_args()
     routes = {}
     for spec in args.pool:
@@ -200,7 +224,8 @@ def main() -> None:
         if prefix in routes:
             parser.error("duplicate pool")
         routes[prefix] = int(port)
-    RateServer(("127.0.0.1", args.port), routes).serve_forever()
+    cap = tuple(args.periodic_cap) if args.periodic_cap else None
+    RateServer(("127.0.0.1", args.port), routes, periodic_cap=cap).serve_forever()
 
 
 if __name__ == "__main__":
